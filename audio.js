@@ -4,6 +4,7 @@ const mix = {
   expression: true,
   drums: true,
   guitar: false,
+  vocal: false,
   chords: false,
   click: false,
   count: false,
@@ -111,14 +112,22 @@ function audioPlan() {
   const s = current(),
     scope = $("scope").value,
     all = scope === "Song",
-    sel = scope === "Selection";
-  const begin = all ? 0 : startOf(project, s) + (sel ? range[0] * barTicks(s) : 0),
+    transition = scope === "Transition",
+    next = transition && project.sections[project.sections.indexOf(s) + 1],
+    sel = scope === "Selection" || transition;
+  const firstBar = transition ? Math.max(0, s.bars - 2) : sel ? range[0] : 0;
+  const begin = all ? 0 : startOf(project, s) + firstBar * barTicks(s),
     end = all
       ? project.sections.reduce((a, x) => a + lengthOf(x), 0)
-      : startOf(project, s) + (sel ? (range[1] + 1) * barTicks(s) : lengthOf(s));
+      : startOf(project, s) +
+        (transition
+          ? lengthOf(s) + (next ? barTicks(next) : 0)
+          : sel
+            ? (range[1] + 1) * barTicks(s)
+            : lengthOf(s));
   const map = timeMap(tempoSlice(project, begin, end)),
     events = [];
-  for (const item of all ? project.sections : [s]) {
+  for (const item of all ? project.sections : next ? [s, next] : [s]) {
     const off = startOf(project, item) - begin;
     function add(t, d, type, v, p, prev) {
       const a = t + off;
@@ -141,8 +150,13 @@ function audioPlan() {
           add(attack, Math.max(1, n.stop - attack), n.fx, n.v, n.p, a[i - 1]?.p);
       });
     }
-    if (mix.guitar)
-      guideSlice(project, item, "guitar").forEach((n) => add(n.t, n.duration, "chord", n.velocity, n.pitch));
+    for (const guide of ["guitar", "vocal"])
+      if (mix[guide])
+        guideSlice(project, item, guide, true).forEach((n) => {
+          const t = Math.max(n.t, -off);
+          const d = Math.min(lengthOf(item), n.t + n.duration) - t;
+          if (d > 0) add(t, d, "chord", n.velocity, n.pitch);
+        });
     if (mix.drums) drumNotes(project, item).forEach((n) => add(n.t, 180, n.role, n.velocity));
     if (mix.click)
       for (let t = 0; t < lengthOf(item); t += 3840 / item.meter.split("/")[1])

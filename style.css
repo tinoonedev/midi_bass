@@ -809,3 +809,32 @@ button:active {
 #right .sticky .primary {
   padding: 11px 8px;
 }
+.memory {
+  color: var(--green);
+  font-size: 11px;
+  background: #222c20;
+  padding: 4px 5px 4px 9px;
+  border-radius: 6px;
+  margin-top: 9px;
+  overflow-wrap: anywhere;
+}
+.develop button {
+  justify-content: flex-start;
+  color: var(--green);
+  padding: 13px;
+}
+dialog .two button {
+  white-space: normal;
+}
+dialog .box {
+  overflow-wrap: anywhere;
+}
+dialog .box p {
+  margin-top: 6px;
+}
+.take b {
+  white-space: nowrap;
+}
+.take {
+  flex-basis: 152px;
+}

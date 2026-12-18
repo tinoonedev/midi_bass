@@ -4,7 +4,9 @@ import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
 const read = (name) => readFile(name, "utf8");
-const core = (await Promise.all(["midi.js", "music.js"].map(read))).join("\n");
+const core = (await Promise.all(["midi.js", "music.js", "performance.js", "composer.js"].map(read))).join(
+  "\n",
+);
 const { song, zipStore, defaultRig, calibration, active, encodeSong, lengthOf } = runInNewContext(
   core + "\n;({song,zipStore,defaultRig,calibration,active,encodeSong,lengthOf})",
   { Blob, TextEncoder, TextDecoder, Uint8Array },
@@ -43,6 +45,8 @@ const files = [
   "style.css",
   "midi.js",
   "music.js",
+  "performance.js",
+  "composer.js",
   "audio.js",
   "studio.js",
   "panels.js",

@@ -179,7 +179,7 @@ function renderPhrases() {
 function renderRight() {
   const s = current(),
     pl = project.players[s.player],
-    sel = (k, arr) => `<select data-param="${k}">${opt(arr, s[k])}</select>`;
+    sel = (k, arr) => `<select data-param="${k}">${opt(arr, s[k] ?? arr[0])}</select>`;
   const ctrl = (k, l, min, max) => slider(k, l, s[k], min, max);
   $("right").innerHTML =
     `<div class="spread"><h2>Performance</h2>${btn("reset", "undo", "", "Reset settings")}</div>
@@ -190,9 +190,13 @@ function renderRight() {
      roster.map((p) => p.style),
    ),
  )}${field("Bass role", sel("role", roles))}${field("Drum relationship", sel("relation", relations))}</div>
+ ${s.hook ? '<div class="memory spread"><span>Hook · ' + esc(s.hook.source) + " · " + esc(s.hook.mode) + "</span>" + btn("clearHook", "close", "", "Release hook") + "</div>" : ""}
+ ${s.feelMap ? '<div class="memory spread"><span>Feel · ' + esc(s.feelMap.name) + "</span>" + btn("clearFeel", "close", "", "Release learned feel") + "</div>" : ""}
  <hr><div class="eyebrow">Groove</div>
  ${ctrl("energy", "Energy")}${ctrl("density", "Density")}${ctrl("melody", "Melodic movement")}${ctrl("kick", "Kick lock")}${ctrl("expression", "Expression")}
- <details><summary>Feel & phrasing</summary>${ctrl("sync", "Syncopation")}${ctrl("fills", "Turnarounds")}${ctrl("risk", "Chromatic approach")}${ctrl("pocket", "Pocket · ticks", -60, 60)}${ctrl("gate", "Note length", 15, 100)}${ctrl("human", "Humanise")}${btn("range", "keys", "Playing range")}</details>
+ <details><summary>Feel & phrasing</summary>
+ <div class="stack spaced">${field("Drummer feel", sel("touch", touches))}${field("Energy curve", sel("arc", arcs))}${field("Ending", sel("landing", landings))}${project.guides.vocal ? field("Under vocals", sel("vocal", vocalModes)) : ""}</div>
+ ${ctrl("sync", "Syncopation")}${ctrl("fills", "Turnarounds")}${ctrl("risk", "Chromatic approach")}${ctrl("pocket", "Pocket · ticks", -60, 60)}${ctrl("gate", "Note length", 15, 100)}${ctrl("human", "Humanise")}${btn("range", "keys", "Playing range")}</details>
  <details><summary>Expression preferences</summary>${techniques
    .slice(1)
    .map((x) => slider("fx:" + x, x, s.weights[x] ?? 100))
@@ -221,8 +225,8 @@ function render() {
  ${btn("prev", "left", "", "Previous bars")}<small id="pages"></small>${btn("next", "right", "", "Next bars")}</div>
  <div id="roll"><canvas id="piano" aria-label="Bass piano roll"></canvas><div id="cursor" hidden></div></div><div class="row" id="noteBar"></div>`;
   $("takes").innerHTML =
-    `<div class="tools row"><h2>Takes</h2><small>${s.takes.length}</small><span class="grow"></span>${btn("takeMenu", "more", "Take options")}${btn("takeMidi", "download", "", "Download active take")}</div>
- <div class="takeStrip">${s.takes.map((a, i) => `<div role="button" tabindex="0" data-a="take:${i}" class="take ${t === a ? "active" : ""}"><div class="spread"><b>${String(i + 1).padStart(2, "0")} · ${esc(a.name)}</b><button class="icon ${a.star ? "star" : ""}" data-a="star:${i}" title="Favourite">${ic("star", 14, a.star)}</button></div>${mini(s, a)}</div>`).join("")}</div>`;
+    `<div class="tools row"><h2>Takes</h2><small>${s.takes.length}</small><span class="grow"></span>${btn("hook", "wave", "Keep hook", "Develop the selected bars")}${btn("landing", "right", "Ending")}${btn("takeMenu", "more", "Take options")}${btn("takeMidi", "download", "", "Download active take")}</div>
+ <div class="takeStrip">${s.takes.map((a, i) => `<div role="button" tabindex="0" data-a="take:${i}" title="${esc(directionNotes[a.direction] || a.name)}" class="take ${t === a ? "active" : ""}"><div class="spread"><b>${String(i + 1).padStart(2, "0")} · ${esc(a.name)}</b><button class="icon ${a.star ? "star" : ""}" data-a="star:${i}" title="Favourite">${ic("star", 14, a.star)}</button></div>${mini(s, a)}</div>`).join("")}</div>`;
   const row = document.querySelector(".takeStrip"),
     choice = row.querySelector(".active");
   if (choice) row.scrollLeft = Math.max(0, choice.offsetLeft + (choice.clientWidth - row.clientWidth) / 2);
@@ -337,6 +341,12 @@ function draw() {
   label(lane === "Velocity" ? "VEL" : "FX", 7, h - 14);
   for (const hit of drumNotes(project, s))
     if (hit.role === "kick" && hit.t >= start && hit.t < end) rect(x(hit.t) + 1, bottom + 5, 5, 6, "#efaa75");
+  if (project.guides.vocal)
+    for (const phrase of vocalPhrases(project, s)) {
+      if (phrase.end <= start || phrase.t >= end) continue;
+      const left = x(Math.max(start, phrase.t));
+      rect(left, top - 3, x(Math.min(end, phrase.end)) - left, 3, "#f7a7c7");
+    }
   rect(0, bottom + 15, w, 1, "#2c3036");
   for (const n of a?.notes || []) {
     if (n.t >= end || n.t + n.d <= start) continue;

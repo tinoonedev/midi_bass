@@ -253,6 +253,10 @@ function section(name = "Verse", bars = 4, chords = "Am7 | Fmaj7 | C | G", meter
     risk: 26,
     fills: 48,
     pocket: 0,
+    touch: "Auto",
+    arc: "Auto",
+    landing: "Auto",
+    vocal: "Answer gaps",
     low: 36,
     high: 59,
     locks: [],
@@ -284,15 +288,15 @@ function song(form = -1) {
   if (!f) {
     p.sections[1].player = 2;
     p.sections[1].style = 2;
+    p.sections[2].landing = "Lead in";
+    p.sections[3].link = p.sections[0].id;
     p.sections[4].link = p.sections[3].id;
+    p.sections[4].landing = "Ring out";
   }
-  for (const s of p.sections) {
-    s.takes = generate(p, s, 4, 173 + p.sections.indexOf(s));
-    s.active = s.takes[0].id;
-  }
+  arrange(p, 4, 173);
   return p;
 }
-function guideSlice(p, s, kind) {
+function guideSlice(p, s, kind, held = false) {
   const g = p.guides[kind];
   if (!g) return [];
   const begin = startOf(p, s) - (g.offset || 0),
@@ -300,11 +304,13 @@ function guideSlice(p, s, kind) {
     result = [];
   const step = g.loop ? Math.max(120, g.end) : Infinity;
   let base = g.loop ? Math.floor(begin / step) * step : 0;
+  if (held && g.loop && begin > base) base -= step;
   for (; base < end; base += step) {
     for (const n of g.notes) {
       const t = n.tick + base - begin;
       if (t >= lengthOf(s)) break;
       if (t >= 0) result.push({ ...n, t });
+      else if (held && n.duration + t > 0) result.push({ ...n, t: 0, duration: n.duration + t });
     }
     if (!g.loop) break;
   }
@@ -342,338 +348,8 @@ function fit(pcVal, target, s) {
   if (best == null) throw Error("Pitch range must span at least an octave.");
   return best;
 }
-function perform(s, player, notes, seed) {
-  const rand = rng(seed);
-  return notes
-    .map((n, i) => {
-      if (n.lock || n.fxLock || s.locks.includes(Math.floor(n.t / barTicks(s)))) return n;
-      const prev = notes[i - 1],
-        next = notes[i + 1],
-        gap = (next?.t ?? lengthOf(s)) - n.t;
-      let fx = "Open";
-      if (rand() < s.expression / 155) {
-        const palette = [
-          ...player.gestures,
-          ...player.gestures,
-          "Muted",
-          "Slide in",
-          "Legato",
-          "Vibrato",
-          "Dead",
-          "Slide down",
-          "Bend",
-          "Harmonic",
-          "Slap",
-          "Pop",
-          "High fret",
-          "Slide up",
-        ];
-        const allowed = palette.filter((x) => {
-          if ((s.weights[x] ?? 100) <= rand() * 100) return false;
-          if (x === "Legato")
-            return prev && n.p !== prev.p && Math.abs(n.p - prev.p) <= 3 && n.t - prev.t < 800;
-          if (x === "Dead") return n.t % 960 && gap <= 480 && !n.anchor;
-          if (x === "Slide in") return prev && n.p !== prev.p;
-          if (x === "Harmonic") return n.p >= 48;
-          if (x === "Pop" || x === "Slap") return s.style === 2 && n.t > 0;
-          if (["Vibrato", "Bend", "Slide up", "Slide down"].includes(x)) return gap >= 720;
-          return true;
-        });
-        if (allowed.length) fx = allowed[Math.floor(rand() * allowed.length)];
-      }
-      return {
-        ...n,
-        fx,
-        d: Math.max(
-          1,
-          Math.min(
-            n.max || gap,
-            gap,
-            Math.round(gap * (fx === "Dead" ? 0.22 : fx === "Muted" ? 0.55 : s.gate / 100)),
-          ),
-        ),
-        v: clamp(
-          Math.round(
-            43 + s.energy * 0.58 + (n.anchor ? 14 : 0) + (rand() - 0.5) * 18 - (fx === "Dead" ? 35 : 0),
-          ),
-          1,
-          127,
-        ),
-        shift: Math.round(
-          (rand() - 0.5) * s.human * 0.65 + s.pocket + (s.style === 5 && n.t % 960 === 480 ? 155 : 0),
-        ),
-      };
-    })
-    .map((n, i, a) =>
-      a[i + 1]?.fx === "Legato" && !n.lock && !s.locks.includes(Math.floor(n.t / barTicks(s)))
-        ? { ...n, d: a[i + 1].t - n.t }
-        : n,
-    );
-}
-function generate(p, s, count = 4, seed = Math.floor(Math.random() * 4294967296), mode = "new") {
-  const chords = harmony(s),
-    player = p.players[s.player],
-    bar = barTicks(s),
-    end = lengthOf(s),
-    old = active(s);
-  const drums = drumNotes(p, s),
-    kicks = drums.filter((n) => n.role === "kick"),
-    guitar = guideSlice(p, s, "guitar");
-  const parent = p.sections.find((item) => item.id === s.link),
-    linked = parent && active(parent),
-    input = old?.notes || [];
-  const motif = mode === "rhythm" ? input : linked?.notes;
-  const guideByBar = Array.from({ length: s.bars }, (_, i) => {
-    const hits = drums.filter((n) => Math.floor(n.t / bar) === i);
-    const tail = hits.filter((n) => n.t % bar >= bar - 960 && ["snare", "kit"].includes(n.role));
-    return {
-      fill: tail.length >= 3,
-      backbeats: hits.filter((n) => n.role === "snare" && n.velocity >= 70),
-      kicks: hits.filter((n) => n.role === "kick"),
-    };
-  });
-  const candidates = [],
-    seen = new Set();
-  if (s.role.toLowerCase().includes("guitar") && !guitar.length && mode !== "performance")
-    throw Error("Load a guitar guide for this section first.");
-  if (mode === "performance" || mode === "notes") {
-    if (!old) throw Error("Pick a take first.");
-    let notes = copy(input);
-    if (mode === "notes") {
-      const random = rng(seed);
-      notes = notes.map((n, i) => {
-        const target = n.t + (random() > 0.5 ? 120 : -120),
-          c = atTime(chords, n.t);
-        return n.lock ||
-          n.fxLock ||
-          s.locks.includes(Math.floor(n.t / bar)) ||
-          n.t % bar === 0 ||
-          target < 0 ||
-          target >= end ||
-          atTime(chords, target) !== c ||
-          target <= (input[i - 1]?.t ?? -1) + 120 ||
-          target >= (input[i + 1]?.t ?? end) - 120
-          ? n
-          : { ...n, t: target };
-      });
-    }
-    return [
-      {
-        id: uid(),
-        seed,
-        name: mode === "notes" ? "New rhythm" : "New performance",
-        notes: perform(s, player, notes, seed),
-      },
-    ];
-  }
-  const accents = [0];
-  for (const g of s.group.split("+").map(Number))
-    accents.push(accents.at(-1) + (g * 3840) / Number(s.meter.split("/")[1]));
-  const nextSec = p.sections[p.sections.indexOf(s) + 1],
-    nextChord = nextSec ? harmony(nextSec)[0] : chords[0];
-  for (let k = 0; k < (count === 1 ? 4 : 24); k++) {
-    const rand = rng(seed + k * 7919),
-      variant = k % 4;
-    const idx =
-      s.phrase >= 0
-        ? s.phrase
-        : mode === "similar" && old?.pattern != null
-          ? old.pattern
-          : [1, 3, 2, 4, 0, 5, 6][(variant + Math.floor(k / 4)) % 7];
-    const pattern = grooves[s.style][idx],
-      slots = new Set(),
-      fixed = input.filter((n) => n.lock || n.fxLock || s.locks.includes(Math.floor(n.t / bar)));
-    const linkedPitch = new Map();
-    const add = (t) => {
-      if (t >= 0 && t < end && !atTime(chords, t).rest) slots.add(t);
-    };
-    const drive = s.role === "Driver",
-      thin = ["Atmosphere", "Foundation"].includes(s.role);
-    for (let i = 0; i < s.bars; i++) {
-      const a = i * bar,
-        b = a + bar;
-      const { kicks: hit, fill, backbeats } = guideByBar[i];
-      const relationship = s.relation === "Adaptive" ? (i % 4 === 3 ? "Interlocking" : "Locked") : s.relation;
-      if (mode !== "rhythm" && s.role.toLowerCase().includes("guitar")) {
-        const attacks = guitar.filter((n) => n.t >= a && n.t < b);
-        let last = -Infinity;
-        if (s.role !== "Guitar unison") chords.filter((c) => c.t >= a && c.t < b).forEach((c) => add(c.t));
-        for (const n of attacks) {
-          if (s.role === "Guitar unison") add(n.t);
-          if (
-            s.role === "Simplify guitar" &&
-            n.t - last >= 480 &&
-            (n.velocity >= 80 || n.t % 960 < 80 || last === -Infinity)
-          ) {
-            add(n.t);
-            last = n.t;
-          }
-          if (s.role === "Answer guitar") {
-            const response = n.t + (variant % 2 ? 480 : 240);
-            if (response < b && !attacks.some((x) => Math.abs(x.t - response) < 180)) add(response);
-          }
-        }
-        continue;
-      }
-      if (motif) {
-        const from = mode === "rhythm" ? s : parent;
-        motif
-          .filter((n) => Math.floor(n.t / barTicks(from)) === i % from.bars)
-          .forEach((n) => {
-            const at = a + Math.round(((n.t % barTicks(from)) * bar) / barTicks(from));
-            add(at);
-            if (mode !== "rhythm") linkedPitch.set(at, n.p);
-          });
-        if (mode === "rhythm" || i < s.bars - 1) continue;
-      }
-      if (relationship === "Unison" && kicks.length) {
-        hit.forEach((n) => add(n.t));
-        continue;
-      }
-      chords.filter((c) => c.t >= a && c.t < b).forEach((c) => add(c.t));
-      if (s.meter !== "4/4") accents.slice(0, -1).forEach((t) => add(a + t));
-      const base = drive
-        ? Array.from({ length: bar / 480 }, (_, j) => j * 2)
-        : s.role === "Walking"
-          ? [0, 4, 8, 12, 16, 20]
-          : thin
-            ? [0, 8]
-            : pattern.concat(pattern.filter((x) => (x + 16) * 240 < bar).map((x) => x + 16));
-      for (const step of base) {
-        if (step * 240 >= bar || rand() > (0.46 + s.density / 103) * player.density) continue;
-        const t = a + step * 240;
-        if (relationship === "Interlocking" && [...hit, ...backbeats].some((n) => Math.abs(n.t - t) < 100))
-          continue;
-        add(t);
-      }
-      if (!thin && s.role !== "Walking") {
-        for (let t = 240; t < bar; t += 240)
-          if (rand() < (s.density / 100) ** 2 * (t % 480 ? s.sync / 150 : 0.44)) add(a + t);
-      }
-      if (relationship !== "Independent" && (!thin || s.kick > 80)) {
-        hit.forEach((n) => {
-          if (rand() > (s.kick / 100) * (0.6 + n.velocity / 200)) return;
-          const t =
-            n.t +
-            (["Interlocking", "Conversational"].includes(relationship)
-              ? relationship === "Conversational"
-                ? 480
-                : 240
-              : 0);
-          if (t < b) {
-            for (const x of slots) if (Math.abs(x - t) < 95 && x % bar !== 0) slots.delete(x);
-            add(t);
-          }
-        });
-      }
-      if (fill && s.relation === "Adaptive") {
-        for (const t of slots) if (t > b - 960 && t < b && !chords.some((c) => c.t === t)) slots.delete(t);
-      } else if ((i % 4 === 3 || i === s.bars - 1) && rand() < s.fills / 100) {
-        add(b - 480);
-        if (!thin) add(b - 240);
-      }
-    }
-    const times = [...slots]
-      .sort((a, b) => a - b)
-      .filter(
-        (t, i, arr) =>
-          !s.locks.includes(Math.floor(t / bar)) &&
-          !fixed.some((n) => Math.abs(n.t - t) < 100) &&
-          (mode === "rhythm" || !i || t - arr[i - 1] >= 80),
-      );
-    let prev = s.low + 5,
-      score = 0,
-      local = 0;
-    let notes = times.map((t, i) => {
-      const c = atTime(chords, t),
-        dest = chords[chords.indexOf(c) + 1] || nextChord;
-      if (t % bar === 0) local = 0;
-      const anchor = c.t === t || t % bar === 0,
-        kick = kicks.some((n) => Math.abs(n.t - t) < 70);
-      let pitch = c.bass;
-      const step = player.shape[(local + variant) % player.shape.length];
-      const move =
-        player.move * 0.52 +
-        s.melody / 125 +
-        (["Lead", "Improvisation", "Countermelody"].includes(s.role) ? 0.35 : 0);
-      let octave = false;
-      if (!anchor && s.role === "Pedal") pitch = chords.find((x) => !x.rest)?.bass ?? pitch;
-      else if (!anchor && s.role !== "Foundation" && rand() < move) {
-        const tone =
-          s.role === "Walking"
-            ? local % 4
-            : s.role === "Riff"
-              ? step
-              : rand() < 0.72
-                ? step
-                : Math.floor(rand() * 5);
-        pitch = c.root + ([0, c.third, c.fifth, 0, c.tones[3] ?? c.fifth][tone] ?? c.fifth);
-        if (!c.tones.includes(mod(pitch - c.root, 12))) pitch = c.root;
-        octave = tone === 3;
-        if (!dest.rest && (dest.t > t ? dest.t : end) - t <= 480 && rand() < s.risk / 100)
-          pitch = dest.bass + (rand() < 0.5 ? -1 : 1);
-      }
-      if (s.scale && s.role === "Riff" && !anchor)
-        pitch = c.root + s.scale[mod(step + variant, s.scale.length)];
-      if (linkedPitch.has(t) && !anchor && variant === 0) {
-        const ref = linkedPitch.get(t);
-        const options = c.tones.map((step) => fit(c.root + step, ref, s));
-        pitch = options.sort((a, b) => Math.abs(a - ref) - Math.abs(b - ref))[0];
-        octave = false;
-      }
-      if (mode !== "rhythm" && (s.role === "Guitar unison" || s.role === "Simplify guitar"))
-        pitch = guitar.find((n) => n.t === t)?.pitch ?? pitch;
-      const target = anchor ? s.low + 5 : octave ? s.high - 2 : prev * 0.6 + (s.low + 7 + variant) * 0.4;
-      const pitchOut = fit(pitch, linkedPitch.has(t) && variant === 0 ? linkedPitch.get(t) : target, s);
-      score += kick && s.relation !== "Independent" ? s.kick / 100 : 0;
-      score -= Math.max(0, Math.abs(prev - pitchOut) - 9) * 0.13;
-      prev = pitchOut;
-      local++;
-      return {
-        id: uid(),
-        p: pitchOut,
-        t,
-        anchor: anchor || kick,
-        max: (chords.find((x) => x.t > t)?.t ?? end) - t,
-      };
-    });
-    notes = notes.concat(copy(fixed)).sort((a, b) => a.t - b.t);
-    const signature = notes.map((n) => n.t + "_" + n.p).join(",");
-    if (seen.has(signature)) continue;
-    seen.add(signature);
-    score =
-      score / Math.max(1, notes.length) -
-      Math.abs(notes.length / s.bars - (thin ? 2 : 3 + s.density / 17)) * 0.07 +
-      rand() * 0.1 +
-      (linked && variant === 0 ? 0.45 : 0);
-    candidates.push({
-      id: uid(),
-      pattern: idx,
-      seed: seed + k * 7919,
-      score,
-      name: phraseNames[idx],
-      notes: perform(s, player, notes, seed + k * 7919),
-    });
-  }
-  const takes = [];
-  while (takes.length < count && candidates.length) {
-    const rank = (c) =>
-      c.score -
-      takes.reduce(
-        (v, t) =>
-          v +
-          (t.pattern === c.pattern ? 0.65 : 0) +
-          t.notes.filter((n, i) => n.t === c.notes[i]?.t && n.p === c.notes[i]?.p).length /
-            Math.max(1, t.notes.length),
-        0,
-      );
-    candidates.sort((a, b) => rank(b) - rank(a));
-    takes.push(candidates.shift());
-  }
-  return takes;
-}
 function detectChords(g, s, p) {
-  const notes = guideSlice(p, s, "harmony"),
+  const notes = guideSlice(p, s, "harmony", true),
     bar = barTicks(s);
   return Array.from({ length: s.bars }, (_, i) => {
     const t = i * bar,

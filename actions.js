@@ -130,6 +130,50 @@ function validate(p) {
     ])
       if (!int(s[k], -100, 100)) throw Error("Invalid player controls.");
     for (const v of Object.values(s.weights)) if (!int(v, 0, 100)) throw Error("Invalid technique weights.");
+    for (const [key, choices] of Object.entries({
+      touch: touches,
+      arc: arcs,
+      landing: landings,
+      vocal: vocalModes,
+    }))
+      if (s[key] != null && !choices.includes(s[key])) throw Error("Invalid phrasing setting.");
+    const h = s.hook;
+    if (
+      h &&
+      (!hookModes.includes(h.mode) ||
+        !int(h.start, 0, 63) ||
+        !int(h.bars, 1, 64) ||
+        !int(h.bar, 1, 5760) ||
+        !Array.isArray(h.notes) ||
+        !h.notes.length ||
+        h.notes.some(
+          (n) =>
+            !int(n.t, 0, h.bar * h.bars - 1) ||
+            !int(n.p, 0, 127) ||
+            !int(n.degree, -1, 12) ||
+            !int(n.interval, -127, 127) ||
+            !int(n.d, 1, 5760 * 64) ||
+            !int(n.v, 1, 127),
+        ))
+    )
+      throw Error("Invalid hook in " + s.name);
+    const f = s.feelMap;
+    if (
+      f &&
+      (!int(f.steps, 1, 24) ||
+        !Array.isArray(f.traits) ||
+        !f.cells ||
+        [f.average, ...Object.values(f.cells)].some(
+          (x) =>
+            !x ||
+            !int(x.shift, -180, 180) ||
+            !Number.isFinite(x.gate) ||
+            x.gate <= 0 ||
+            x.gate > 1 ||
+            !int(x.accent, -127, 127),
+        ))
+    )
+      throw Error("Invalid learned feel in " + s.name);
     harmony(s);
     for (const t of s.takes)
       if (
@@ -171,6 +215,11 @@ function addTakes(s, takes) {
 }
 function revision(t, name) {
   return { ...copy(t), name, id: uid(), star: false };
+}
+function performAgain(s, name) {
+  const [v] = generate(project, s, 1, undefined, "performance");
+  v.name = name;
+  addTakes(s, [v]);
 }
 function configureSection(add, keep) {
   const s = current(),
@@ -372,7 +421,7 @@ function applyGuide() {
       g.offset = 0;
       project.sections = adoptedSections(m, current().chords);
       index = 0;
-      project.sections.forEach((s) => addTakes(s, generate(project, s, 1)));
+      arrange(project);
     }
   }
 }
@@ -475,7 +524,48 @@ function dispatch(action) {
     case "generate":
       return edit(() => addTakes(s, generate(project, s)), true);
     case "generateAll":
-      return edit(() => project.sections.forEach((x) => addTakes(x, generate(project, x, 1))));
+      return edit(() => arrange(project));
+    case "useHook":
+      return edit(() => {
+        const target = project.sections[+val("hookSection")];
+        target.hook = captureHook(s, t, range, val("hookMode"));
+        addTakes(target, generate(project, target, 1));
+        index = project.sections.indexOf(target);
+      });
+    case "clearHook":
+      return edit(() => delete s.hook, true);
+    case "clearFeel":
+      return edit(() => delete s.feelMap, true);
+    case "follow":
+      return edit(() => {
+        s.touch = val("drumTouch");
+        delete s.feelMap;
+        performAgain(s, "Drums · " + s.touch);
+      }, true);
+    case "learnApply":
+      return edit(() => {
+        const entry = arg == null ? null : personal[i];
+        const source = entry?.s || s;
+        s.feelMap = learnFeel(
+          source,
+          entry ? [0, source.bars - 1] : range,
+          entry?.name || s.name + " · " + t.name,
+          ["timing", "accents", "lengths"].filter(checked),
+        );
+        performAgain(s, "Learned feel");
+      }, true);
+    case "applyLanding":
+      return edit(() => {
+        const style = val("endingType");
+        const v = revision(t, style);
+        v.notes = changeLanding(composition(project, s), v.notes, style, true);
+        addTakes(s, [v]);
+      }, true);
+    case "audition":
+      $("modal").close();
+      $("scope").value = "Transition";
+      play();
+      return;
     case "blank":
     case "demo":
     case "form":
@@ -556,6 +646,7 @@ function dispatch(action) {
             part.low += delta;
             part.high += delta;
             for (const variant of part.takes) for (const note of variant.notes) note.p += delta;
+            if (part.hook) for (const note of part.hook.notes) note.p += delta;
           }
         project.rig = rig;
       });
@@ -606,8 +697,13 @@ function dispatch(action) {
           "relation",
           "weights",
           "phrase",
+          "touch",
+          "landing",
+          "vocal",
+          "arc",
         ])
           s[k] = defaults[k];
+        delete s.feelMap;
       });
     case "vary":
       return edit(() => {
@@ -717,8 +813,7 @@ function dispatch(action) {
         x.player = project.players.push(copy(personal[i].player)) - 1;
         if (a === "original") project.sections.splice(++index, 0, x);
         else {
-          const tmp = { ...s },
-            from = active(x).notes;
+          const from = active(x).notes;
           const notes = Array.from({ length: s.bars }, (_, i) =>
             from
               .filter((n) => Math.floor(n.t / barTicks(x)) === i % x.bars)
@@ -730,11 +825,18 @@ function dispatch(action) {
                 fxLock: false,
               })),
           ).flat();
-          const v = { id: uid(), notes };
-          tmp.takes = [v];
-          tmp.active = v.id;
-          const list = generate(project, tmp, 1, undefined, "rhythm");
-          addTakes(s, list);
+          const kept = t.notes.filter((n) => protectedNote(s, n));
+          const adapted = notes.filter(
+            (n) =>
+              !s.locks.includes(Math.floor(n.t / barTicks(s))) && !kept.some((k) => Math.abs(k.t - n.t) < 60),
+          );
+          const v = { id: uid(), notes: adapted.concat(kept).sort((a, b) => a.t - b.t) };
+          const tmp = { ...s, takes: [v], active: v.id };
+          const arrangement = {
+            ...project,
+            sections: project.sections.map((part) => (part === s ? tmp : part)),
+          };
+          addTakes(s, generate(arrangement, tmp, 1, undefined, "rhythm"));
         }
       });
     case "clearGuide":

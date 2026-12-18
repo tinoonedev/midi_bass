@@ -92,6 +92,7 @@ function panel(which, arg) {
                 count: "Four-beat count-in",
                 expression: "Bass expression",
                 guitar: "Guitar guide",
+                vocal: "Vocal melody guide",
               }[k],
               mix[k],
             ),
@@ -148,18 +149,33 @@ function panel(which, arg) {
     case "variation":
       modal(
         "Develop this take",
-        "<p>Each action creates a new take. Locked notes and bars are kept.</p>" +
+        "<p>Each edit creates a new take and keeps your locks.</p>" +
+          '<div class="two develop">' +
+          btn("hook", "wave", "Keep hook") +
+          btn("drummer", "mixer", "Follow drummer") +
+          btn("landing", "right", "Choose ending") +
+          btn("learn", "star", "Learn feel") +
+          "</div><h3>Shape the line</h3>" +
+          '<div class="two">' +
+          btn("vary:space", "", "Leave more space") +
+          btn("vary:heavy", "", "Make it heavier") +
+          btn("vary:build", "", "Build into chorus") +
+          (project.guides.vocal
+            ? btn("vary:vocals", "", "Simplify under vocals")
+            : btn("guides", "upload", "Load vocal guide")) +
+          '</div><h3>Rewrite</h3><div class="two">' +
           [
             ["similar", "More like this"],
             ["rhythm", "Keep rhythm, rewrite pitches"],
             ["notes", "Keep pitches, change rhythm"],
-            ["performance", "Regenerate expression only"],
+            ["performance", "New performance"],
             ["clean", "Remove expressions"],
             ["ending", "Rewrite last two bars"],
             ["selected", "Rewrite bars " + (range[0] + 1) + "–" + (range[1] + 1)],
           ]
             .map(([a, label]) => btn("vary:" + a, "spark", label))
             .join("") +
+          "</div>" +
           field(
             "Performance preset",
             select("feel", ["Studio", "Live", "Vintage", "Aggressive", "Atmospheric"], "Studio"),
@@ -167,6 +183,83 @@ function panel(which, arg) {
           primary("feelApply", "Perform with preset"),
       );
       break;
+    case "hook":
+      modal(
+        "Keep hook",
+        '<div class="box"><b>' +
+          esc(s.name) +
+          " · Bars " +
+          (range[0] + 1) +
+          "–" +
+          (range[1] + 1) +
+          "</b><p>Select bars on the ruler to change the source. Keep their rhythm, accents and rests over another chord chart.</p></div>" +
+          field(
+            "Write a new take in",
+            select(
+              "hookSection",
+              project.sections.map((x, i) => i + 1 + " · " + x.name + " · " + x.meter),
+              index,
+            ),
+          ) +
+          field("Development", select("hookMode", hookModes, "Repeat")) +
+          "<p>Answer changes the end of alternate repeats. Octave lifts stay within the playing range. Different meters scale the rhythm to fit.</p>" +
+          primary("useHook", "Apply hook") +
+          (s.hook ? btn("clearHook", "", "Release this section’s hook") : ""),
+      );
+      break;
+    case "drummer":
+      modal(
+        "Follow drummer",
+        "<p>Keep the written notes. Follow the kick and hi-hat timing, then set the bass releases and accents.</p>" +
+          '<div class="box"><b>' +
+          esc(project.guides.drums?.name || "Studio drums") +
+          "</b><p>Shared kicks stay together. The Pocket slider moves the whole performance.</p></div>" +
+          field("Feel", select("drumTouch", touches, s.touch || "Auto")) +
+          "<p>Tight leaves a gap before the snare. Behind delays the replies. Let ring sustains through the backbeat. Auto follows the section.</p>" +
+          (s.feelMap ? "<p>This replaces the learned feel for future takes in this section.</p>" : "") +
+          primary("follow", "Perform with drummer"),
+      );
+      break;
+    case "landing": {
+      const next = project.sections[index + 1];
+      modal(
+        "Choose ending",
+        '<div class="box"><b>' +
+          esc(s.name) +
+          " → " +
+          esc(next?.name || "End of song") +
+          "</b><p>" +
+          (next
+            ? "Hear the last two bars into the first bar of the next section."
+            : "Hear the last two bars of the song.") +
+          "</p></div>" +
+          field(
+            "Replace the end of this take",
+            select("endingType", landings.slice(1), next && !harmony(next)[0].rest ? "Lead in" : "Ring out"),
+          ) +
+          "<p>Lead in and Walk up aim for the next bass entry. Leave space clears the last beat. Stop together plays a short accent. Ring out holds the final bass note.</p>" +
+          primary("applyLanding", "Create ending") +
+          btn("audition", "play", "Listen to transition"),
+      );
+      break;
+    }
+    case "learn": {
+      const entry = arg == null ? null : personal[+arg];
+      modal(
+        "Learn feel",
+        '<div class="box"><b>' +
+          esc(entry?.name || s.name + " · Bars " + (range[0] + 1) + "–" + (range[1] + 1)) +
+          "</b><p>Learn a repeating feel from these notes. Apply it to the current take and future takes in " +
+          esc(s.name) +
+          ".</p></div>" +
+          check("timing", "Timing between kick hits", true) +
+          check("accents", "Velocity accents", true) +
+          check("lengths", "Note lengths", true) +
+          primary(entry ? "learnApply:" + arg : "learnApply", "Apply to new take") +
+          (s.feelMap ? btn("clearFeel", "", "Release learned feel") : ""),
+      );
+      break;
+    }
     case "takeMenu":
       modal(
         "Take options",
@@ -204,7 +297,8 @@ function panel(which, arg) {
     case "recall":
       modal(
         "Use " + personal[arg].name,
-        btn("adapt:" + arg, "wave", "Adapt rhythm to current chords") +
+        btn("learn:" + arg, "star", "Learn feel from this take") +
+          btn("adapt:" + arg, "wave", "Adapt rhythm to current chords") +
           btn("original:" + arg, "plus", "Insert original section with this take"),
       );
       break;
@@ -240,10 +334,10 @@ function panel(which, arg) {
       modal(
         "MIDI guides",
         "<p>Choose a Standard MIDI file. Drumforge exports can supply the section markers and meter changes.</p>" +
-          ["drums", "harmony", "guitar"]
+          ["drums", "harmony", "guitar", "vocal"]
             .map(
               (kind, i) =>
-                `<div class="box spread"><div class="grow"><b>${["Drums", "Chords", "Guitar"][i]}</b><p style="overflow-wrap:anywhere">${esc(project.guides[kind]?.name || ["Built-in studio groove", "Editable chord chart", "Optional unison guide"][i])}</p></div>${project.guides[kind] ? btn("clearGuide:" + kind, "trash", "", "Remove") : ""}${btn("import:" + kind, "upload", "Load")}</div>`,
+                `<div class="box spread"><div class="grow"><b>${["Drums", "Chords", "Guitar", "Vocal melody"][i]}</b><p style="overflow-wrap:anywhere">${esc(project.guides[kind]?.name || ["Built-in studio groove", "Editable chord chart", "Optional unison guide", "Simplify under vocals and answer in gaps"][i])}</p></div>${project.guides[kind] ? btn("clearGuide:" + kind, "trash", "", "Remove") : ""}${btn("import:" + kind, "upload", "Load")}</div>`,
             )
             .join("") +
           (project.guides.harmony ? btn("detect", "", "Suggest chords for this section") : "") +

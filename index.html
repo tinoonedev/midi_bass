@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bassforge · MIDI Studio</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg
+          width="33"
+          height="32"
+          viewBox="0 0 34 32"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="4"
+          stroke-linecap="round"
+        >
+          <path d="M3 13v7m7-13v19M17 3v26m7-20v14m7-10v6" /></svg
+        >Bassforge
+      </div>
+      <div class="transport">
+        <button data-a="back" title="Return to start" data-i="back"></button
+        ><button data-a="play" id="play" title="Play or stop (Space)" data-i="play"></button
+        ><button data-a="loop" id="loop" class="lit" title="Loop" data-i="loop"></button>
+        <select id="scope" aria-label="Playback range">
+          <option>Section</option>
+          <option>Song</option>
+          <option>Selection</option>
+        </select>
+        <span id="counter">01.01</span
+        ><label class="tempo"
+          ><input id="tempo" type="number" min="40" max="240" aria-label="Tempo" /> BPM</label
+        >
+        <button data-a="mixer" data-i="mixer" title="Monitor mix and count-in"></button>
+      </div>
+      <div class="actions">
+        <button data-a="undo" data-i="undo" title="Undo"></button
+        ><button data-a="redo" data-i="redo" title="Redo"></button
+        ><button data-a="save" data-i="save">Save</button
+        ><button data-a="export" data-i="download" class="primary">Export MIDI</button>
+      </div>
+    </header>
+    <div class="studio">
+      <aside id="left"></aside>
+      <main>
+        <div id="project"></div>
+        <div id="arrangement"></div>
+        <section id="editor"></section>
+        <section id="takes"></section>
+      </main>
+      <aside id="right"></aside>
+    </div>
+    <dialog id="modal"></dialog>
+    <div id="toast" role="status"></div>
+    <input id="file" type="file" hidden />
+    <script src="midi.js"></script>
+    <script src="music.js"></script>
+    <script src="audio.js"></script>
+    <script src="studio.js"></script>
+    <script src="panels.js"></script>
+    <script src="actions.js"></script>
+  </body>
+</html>
